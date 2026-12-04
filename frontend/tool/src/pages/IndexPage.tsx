@@ -1,6 +1,6 @@
 import { bindActionCreators } from "redux";
 import { connect } from "react-redux";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -57,11 +57,8 @@ import { DeviceType } from "../models/deviceType";
 import { CommandType } from "../models/commandType";
 import { mono } from "../styles/mainTheme";
 
-const hex = (bytes: any) =>
-  Array.from(
-    bytes as Uint8Array,
-    (byte) => "0x" + byte.toString(16).padStart(2, "0"),
-  ).join(" ");
+import { decodeHistory, formatBytes, protocolRegistry } from "../protocols";
+
 const Home = (props: any) => {
   const [open, setOpen] = useState(false);
   const [initialChannel, setInitialChannel] = useState(0);
@@ -70,15 +67,20 @@ const Home = (props: any) => {
   const [message, setMessage] = useState("");
   const [encoding, setEncoding] = useState("hex");
   const [display, setDisplay] = useState("hex");
+  const [protocolByAddress, setProtocolByAddress] = useState<Record<string, string>>({});
   const [autoScroll, setAutoScroll] = useState(true);
   const [openCommand, setOpenCommand] = useState(false);
   const [openCommandDialog, setOpenCommandDialog] = useState(false);
   const [deleting, setDeleting] = useState<any>(null);
   const messageArea = useRef<HTMLDivElement>(null);
   const device = props.selectedDevice;
-  const messages = props.messages.filter(
+  const protocol = protocolByAddress[device?.address] || "raw";
+  const history = useMemo(() => props.messages.filter(
     (item: any) => item.address === device?.address,
-  );
+  ), [props.messages, device?.address]);
+  const decoded = useMemo(() => device?.deviceChannelType === DeviceChannelType.HttpServer
+    ? { records: history, errors: [], pending: 0 } : decodeHistory(history, protocol), [history, protocol, device?.deviceChannelType]);
+  const messages = decoded.records;
   const http = device?.deviceChannelType === DeviceChannelType.HttpServer;
   const remote = device && device.deviceChannelType >= DeviceChannelType.Ssh;
   const canSend = device?.state && !http;
@@ -395,13 +397,16 @@ const Home = (props: any) => {
                     SelectProps={{ native: true }}
                     inputProps={{ "aria-label": "显示格式" }}
                     sx={{
-                      width: 74,
+                      width: 95,
                       "& .MuiInputBase-input": { fontSize: 11, py: 0.6 },
                       "& fieldset": { border: 0 },
                     }}
                   >
                     <option value="hex">HEX</option>
                     <option value="text">文本</option>
+                    <option value="json">JSON</option>
+                    <option value="binary">二进制</option>
+                    <option value="decimal">十进制</option>
                   </TextField>
                 )}
                 <Tooltip title="清空接收记录">
@@ -430,6 +435,19 @@ const Home = (props: any) => {
                   </Tooltip>
                 )}
               </Stack>
+              {!http && <Stack spacing={0.5} sx={{ px: 2.5, py: 1 }}>
+                <TextField select label="协议解析" value={protocol}
+                  SelectProps={{ native: true }} inputProps={{ "aria-label": "协议解析" }}
+                  onChange={event => setProtocolByAddress(previous => ({ ...previous, [device.address]: event.target.value }))}>
+                  {protocolRegistry.list().map(plugin => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
+                </TextField>
+                {protocol !== "raw" && <Typography variant="caption" color="text.secondary">
+                  从保留记录起点解析；连接中途切换或历史截断时，请清空后从完整报文开始接收。待完成 {decoded.pending} 字节。
+                </Typography>}
+                {!!decoded.errors.length && <Typography role="alert" variant="caption" color="error">
+                  {decoded.errors[0]}；可切换“原始数据”查看原始字节。
+                </Typography>}
+              </Stack>}
               <Box
                 sx={{
                   flex: 1,
@@ -533,7 +551,7 @@ const Home = (props: any) => {
                           <Box sx={{ flex: "1 !important" }} />
                           <Tooltip
                             title={
-                              http || display === "text"
+                              http || display !== "hex"
                                 ? "复制文本"
                                 : "复制数组到剪切板"
                             }
@@ -541,16 +559,14 @@ const Home = (props: any) => {
                             <IconButton
                               size="small"
                               aria-label={
-                                http || display === "text"
+                                http || display !== "hex"
                                   ? "复制文本"
                                   : "复制数组到剪切板"
                               }
                               onClick={() =>
                                 props.copyText(
-                                  !http && display === "text"
-                                    ? new TextDecoder().decode(
-                                        new Uint8Array(item.message),
-                                      )
+                                  !http && display !== "hex"
+                                    ? formatBytes(new Uint8Array(item.message), display)
                                     : item.message,
                                 )
                               }
@@ -571,11 +587,7 @@ const Home = (props: any) => {
                         >
                           {http
                             ? item.message
-                            : display === "hex"
-                              ? hex(item.message)
-                              : new TextDecoder().decode(
-                                  new Uint8Array(item.message),
-                                )}
+                            : formatBytes(new Uint8Array(item.message), display)}
                         </Typography>
                       </Paper>
                     ))

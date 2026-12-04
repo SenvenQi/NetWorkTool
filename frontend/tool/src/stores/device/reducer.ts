@@ -8,6 +8,7 @@ const initialState = {
     requestError: null,
     devices: [],
     messages: [],
+    streamGenerations: {} as Record<string, number>,
     selectedMessages: [],
     ports: [],
     selectedDevice: null,
@@ -56,7 +57,7 @@ function reducer(state: any = initialState, action: any) {
                 case MessageType.Info:
                     return {
                         ...state,
-                        messages: [...state.messages,action.data.message].slice(-1000)
+                        messages: [...state.messages, {...action.data.message, streamGeneration: state.streamGenerations?.[action.data.message.address] || 0}].slice(-1000)
                     }
                 case MessageType.ChangeState:
                 case MessageType.Error:
@@ -70,6 +71,9 @@ function reducer(state: any = initialState, action: any) {
                     return {
                         ...state,
                         devices: tempDevices,
+                        streamGenerations: action.data.message.success === false
+                            ? {...state.streamGenerations, [action.data.message.address]: (state.streamGenerations?.[action.data.message.address] || 0) + 1}
+                            : state.streamGenerations,
                         selectedDevice: tempSelectedDevice ?? null
                     }
                 default:
