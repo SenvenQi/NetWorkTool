@@ -93,3 +93,5 @@ GitHub Actions 的 Windows 检查还会上传 `network-tool-ui-screenshots` 截�
 解析从保留历史起点开始；中途切换解析器或历史达到 1000 条后可能缺少帧头，应清空并从完整报文重新接收。原始模式显示的是传输接收块，不保证应用层报文边界。HTTP、SSH、SFTP 继续使用专用界面。
 
 插件接口位于 `frontend/tool/src/protocols/index.ts`。新增实现 `ProtocolPlugin` 的模块，在注册表调用 `register`；`create()` 必须创建独立解码状态，`push()` 返回完整帧，`pending()` 返回待完成字节数。插件随应用编译发布，本版不支持运行时导入外部脚本。自定义插件应限制缓存、处理分段输入，并提供测试。
+
+发布 `v<package.json 版本号>` 标签后，Verify 会重新验证 Windows 安装包，通过后将安装包和 blockmap 上传至 GitHub Release。分支和 PR 构建只生成测试工件，不发布版本。
