@@ -94,6 +94,26 @@ const { once } = require('node:events');
 
         await addDevice('TCP 回显测试', 0, `127.0.0.1:${tcp.address().port}`);
         await sendAndReceive('00 ff 80 0d 0a', '0x00 0xff 0x80 0x0d 0x0a');
+        await page.getByLabel('显示格式', {exact: true}).selectOption('binary');
+        await page.getByText('00000000 11111111 10000000 00001101 00001010', {exact: true}).waitFor();
+        await page.getByLabel('显示格式', {exact: true}).selectOption('decimal');
+        await page.getByText('0 255 128 13 10', {exact: true}).waitFor();
+        await page.getByRole('button', {name: '清空', exact: true}).click();
+        await page.getByLabel('协议解析', {exact: true}).selectOption('line');
+        await page.getByLabel('显示格式', {exact: true}).selectOption('json');
+        await page.getByLabel('16进制字符串', {exact: true}).fill('7b 22 61 22 3a');
+        await page.getByRole('button', {name: '发送', exact: true}).click();
+        await page.getByText(/待完成 5 字节/).waitFor();
+        await page.getByLabel('16进制字符串', {exact: true}).fill('31 7d 0a');
+        await page.getByRole('button', {name: '发送', exact: true}).click();
+        await page.getByLabel('接收消息', {exact: true}).getByText('{ "a": 1 }', {exact: true}).waitFor();
+        await page.getByRole('button', {name: '复制文本', exact: true}).click();
+        assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), '{\n  "a": 1\n}');
+        await noOverflow();
+        await page.screenshot({path: path.join(output, 'protocol-json-800x600.png')});
+        await page.getByLabel('协议解析', {exact: true}).selectOption('raw');
+        await page.getByLabel('显示格式', {exact: true}).selectOption('hex');
+
         await page.getByLabel('发送编码', {exact: true}).selectOption('text');
         await page.getByLabel('UTF-8 文本', {exact: true}).fill('简洁测试');
         await page.getByLabel('UTF-8 文本', {exact: true}).press('Enter');
