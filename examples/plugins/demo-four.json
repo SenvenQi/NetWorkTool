@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-four",
+  "name": "每四字节",
+  "framing": {
+    "type": "fixed",
+    "bytes": 4
+  }
+}

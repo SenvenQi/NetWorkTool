@@ -25,6 +25,7 @@ import {
   Close,
   ContentCopy,
   DeleteOutline,
+  ExtensionOutlined,
   HubOutlined,
   Search,
   Send,
@@ -57,7 +58,8 @@ import { DeviceType } from "../models/deviceType";
 import { CommandType } from "../models/commandType";
 import { mono } from "../styles/mainTheme";
 
-import { decodeHistory, formatBytes, protocolRegistry } from "../protocols";
+import { decodeHistory, formatBytes } from "../protocols";
+import { ProtocolPluginDialog, useProtocolPlugins } from "../components/protocolPlugins";
 
 const Home = (props: any) => {
   const [open, setOpen] = useState(false);
@@ -68,18 +70,22 @@ const Home = (props: any) => {
   const [encoding, setEncoding] = useState("hex");
   const [display, setDisplay] = useState("hex");
   const [protocolByAddress, setProtocolByAddress] = useState<Record<string, string>>({});
+  const plugins = useProtocolPlugins();
+  const [pluginDialogOpen, setPluginDialogOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [openCommand, setOpenCommand] = useState(false);
   const [openCommandDialog, setOpenCommandDialog] = useState(false);
   const [deleting, setDeleting] = useState<any>(null);
   const messageArea = useRef<HTMLDivElement>(null);
   const device = props.selectedDevice;
-  const protocol = protocolByAddress[device?.address] || "raw";
+  const protocolOptions = useMemo(() => plugins.registry.list(), [plugins.registry]);
+  const selectedId = protocolByAddress[device?.address];
+  const protocol = protocolOptions.some(plugin => plugin.id === selectedId) ? selectedId : "raw";
   const history = useMemo(() => props.messages.filter(
     (item: any) => item.address === device?.address,
   ), [props.messages, device?.address]);
   const decoded = useMemo(() => device?.deviceChannelType === DeviceChannelType.HttpServer
-    ? { records: history, errors: [], pending: 0 } : decodeHistory(history, protocol), [history, protocol, device?.deviceChannelType]);
+    ? { records: history, errors: [], pending: 0 } : decodeHistory(history, protocol, plugins.registry), [history, protocol, plugins.registry, device?.deviceChannelType]);
   const messages = decoded.records;
   const http = device?.deviceChannelType === DeviceChannelType.HttpServer;
   const remote = device && device.deviceChannelType >= DeviceChannelType.Ssh;
@@ -342,9 +348,9 @@ const Home = (props: any) => {
             {device ? protocols[device.deviceChannelType]?.name : "开始连接"}
           </Typography>
           <Box sx={{ flex: "1 !important" }} />
-          <Typography variant="caption" color="text.secondary">
-            本地工作空间
-          </Typography>
+          <Button size="small" startIcon={<ExtensionOutlined />} onClick={() => setPluginDialogOpen(true)}>
+            协议插件
+          </Button>
         </Stack>
         <Paper
           sx={{
@@ -439,7 +445,7 @@ const Home = (props: any) => {
                 <TextField select label="协议解析" value={protocol}
                   SelectProps={{ native: true }} inputProps={{ "aria-label": "协议解析" }}
                   onChange={event => setProtocolByAddress(previous => ({ ...previous, [device.address]: event.target.value }))}>
-                  {protocolRegistry.list().map(plugin => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
+                  {protocolOptions.map(plugin => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
                 </TextField>
                 {protocol !== "raw" && <Typography variant="caption" color="text.secondary">
                   从保留记录起点解析；连接中途切换或历史截断时，请清空后从完整报文开始接收。待完成 {decoded.pending} 字节。
@@ -848,6 +854,14 @@ const Home = (props: any) => {
           )}
         </Paper>
       </Box>
+      {pluginDialogOpen && <ProtocolPluginDialog
+        library={plugins}
+        onClose={() => setPluginDialogOpen(false)}
+        onCopy={props.copyText}
+        onRemove={id => setProtocolByAddress(previous => Object.fromEntries(
+          Object.entries(previous).filter(([, selected]) => selected !== id),
+        ))}
+      />}
       <DeviceDialog
         open={open}
         initialChannel={initialChannel}

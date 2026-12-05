@@ -75,14 +75,14 @@ export function formatBytes(bytes: Uint8Array, format: string): string {
   }
   return text;
 }
-export function decodeHistory(messages: any[], id: string) {
+export function decodeHistory(messages: any[], id: string, registry: ProtocolRegistry = protocolRegistry) {
   const records: any[] = [];
   const errors: string[] = [];
-  let decoder = protocolRegistry.get(id).create();
+  let decoder = registry.get(id).create();
   let generation = messages[0]?.streamGeneration;
   for (const message of messages) {
     if (message.streamGeneration !== generation) {
-      decoder = protocolRegistry.get(id).create();
+      decoder = registry.get(id).create();
       generation = message.streamGeneration;
     }
     try {
@@ -91,7 +91,7 @@ export function decodeHistory(messages: any[], id: string) {
       if (records.length > 1000) records.splice(0, records.length - 1000);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
-      decoder = protocolRegistry.get(id).create();
+      decoder = registry.get(id).create();
     }
   }
   return { records: records.slice(-1000), errors, pending: decoder.pending() };

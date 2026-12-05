@@ -2,6 +2,12 @@
 
 Electron + React 桌面工具，支持 TCP 客户端、UDP、HTTP 监听、串口、HID、SSH 终端与 SFTP 文件传输，保存设备配置和常用命令。
 
+## 安装和使用协议插件
+
+从 **1.2.0** 起，TCP、UDP、串口和 HID 收发面板可以导入 JSON 协议插件。下载示例包并解压，在工作台右上角点 **协议插件 → 导入 JSON**，选择 `examples/plugins/demo-four.json`，然后在连接的 **协议解析** 中选择 **每四字节**。每收齐 4 字节就会显示一条记录。[Windows 安装包与示例包](https://github.com/SenvenQi/NetWorkTool/releases/tag/v1.2.0)
+
+[中文指南：编写、导入、验证和移除插件](docs/protocol-plugins.md) · [下载离线指南及示例 ZIP](https://github.com/SenvenQi/NetWorkTool/releases/download/v1.2.0/protocol-plugin-kit.zip) · [定长 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-four.json) · [分隔符 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-crlf.json)
+
 ## 开发与运行
 
 使用 Node.js 22.12+（推荐 Node.js 24 LTS）和 npm。首次安装会为 Electron 编译/下载原生依赖；从源码编译时需要平台 C/C++ 工具链，Linux 的 HID 模块还可能需要 libudev/libusb 开发包。
@@ -25,7 +31,7 @@ npm start
 
 浅色工作区集中管理连接，SSH 保留深色终端。左侧支持按名称、地址或协议搜索，以及筛选已连接设备；空白工作区提供七种协议的快捷入口。删除连接前需要确认。
 
-收发面板支持 HEX / UTF-8 输入、Enter 发送、HEX / 文本显示、对应内容复制及自动滚动开关；常用命令在右侧面板管理。SFTP 统一提供路径导航、文件操作和传输进度。窗口最小尺寸为 800×600，自动化同时验证 800×600 与 1280×800 布局。
+收发面板支持 HEX / UTF-8 输入、Enter 发送、HEX、文本、JSON、二进制和十进制显示、对应内容复制及自动滚动开关；常用命令在右侧面板管理。SFTP 统一提供路径导航、文件操作和传输进度。窗口最小尺寸为 800×600，自动化同时验证 800×600 与 1280×800 布局。
 
 ## 输入格式
 
@@ -84,14 +90,14 @@ TCP、UDP、HTTP 使用真实本机 socket 做回环回归，覆盖断线重连�
 
 GitHub Actions 的 Windows 检查还会上传 `network-tool-ui-screenshots` 截图，并生成 x64 NSIS 安装包，并启动打包程序验证页面、IPC 和数据库。通过后可在对应运行的 Artifacts 中下载 `network-tool-windows-x64`（保留 14 天）。
 
-## 1.1.0：协议插件与多样化显示
+## 协议解析与显示
 
-收发面板增加“协议解析”：原始数据、按行（LF / CRLF）以及 4 字节大端长度前缀（长度不含头部）。按行和长度前缀支持跨接收块的半包及粘包；连接断开后不会把下一次连接的数据拼入旧报文。每个连接可独立选择解析方式，选择在当前窗口会话中保留。
+1.1.0 提供三种内置解析方式：原始数据、按行（LF / CRLF）以及 4 字节大端长度前缀（长度不含头部）。按行和长度前缀支持跨接收块的半包及粘包；连接断开后不会把下一次连接的数据拼入旧报文。每个连接可独立选择解析方式，选择在当前窗口会话中保留。
 
 显示支持 HEX、UTF-8 文本、JSON 格式化、二进制和十进制；复制使用当前显示格式（HEX 保持原有数组复制行为）。无效 JSON 保留原文并提示。解析错误不修改原始记录，可随时切回“原始数据”。单帧上限为 1 MiB，显示最多 1000 帧。
 
 解析从保留历史起点开始；中途切换解析器或历史达到 1000 条后可能缺少帧头，应清空并从完整报文重新接收。原始模式显示的是传输接收块，不保证应用层报文边界。HTTP、SSH、SFTP 继续使用专用界面。
 
-插件接口位于 `frontend/tool/src/protocols/index.ts`。新增实现 `ProtocolPlugin` 的模块，在注册表调用 `register`；`create()` 必须创建独立解码状态，`push()` 返回完整帧，`pending()` 返回待完成字节数。插件随应用编译发布，本版不支持运行时导入外部脚本。自定义插件应限制缓存、处理分段输入，并提供测试。
+1.2.0 支持在桌面导入定长和自定义分隔符两种 JSON 规则。需要根据报文内容编程解码时，可在源码中实现 `ProtocolPlugin` 并随应用编译。两种写法分别见[插件指南](docs/protocol-plugins.md)。
 
 发布 `v<package.json 版本号>` 标签后，Verify 会重新验证 Windows 安装包，通过后将安装包和 blockmap 上传至 GitHub Release。分支和 PR 构建只生成测试工件，不发布版本。
