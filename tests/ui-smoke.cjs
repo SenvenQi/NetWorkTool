@@ -76,10 +76,34 @@ const { once } = require('node:events');
             const closed = once(reservation, 'close'); reservation.close(); await closed;
             return port;
         }
+        const managerButton = page.getByRole('button', {name: '协议插件', exact: true});
+        const pluginDialog = page.getByRole('dialog', {name: '协议插件', exact: true});
+        const exampleFile = path.join(__dirname, '../examples/plugins/demo-four.json');
+        const example = JSON.parse(await fs.readFile(exampleFile, 'utf8'));
+        const pluginSelect = page.getByLabel('协议解析', {exact: true});
+        async function importManifest(file) {
+            const chooser = page.waitForEvent('filechooser');
+            await pluginDialog.getByRole('button', {name: '导入 JSON', exact: true}).click();
+            await (await chooser).setFiles(file);
+        }
         await viewport(800, 600);
         await page.getByText('添加或选择设备，开始通信测试', {exact: true}).waitFor();
         await noOverflow();
         await page.screenshot({path: path.join(output, 'welcome-800x600.png')});
+        // Follow the public guide using its downloadable file and the actual import button.
+        await managerButton.click();
+        await importManifest({name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{')});
+        await pluginDialog.getByRole('alert').filter({hasText: /JSON/}).waitFor();
+        await importManifest(exampleFile);
+        await pluginDialog.getByRole('status').filter({hasText: example.name}).waitFor();
+        const removePlugin = pluginDialog.getByRole('button', {name: `移除 ${example.name}`, exact: true});
+        await removePlugin.waitFor();
+        await page.screenshot({path: path.join(output, 'protocol-plugin-import-800x600.png')});
+        await importManifest(exampleFile);
+        await pluginDialog.getByRole('alert').filter({hasText: /重复/}).waitFor();
+        assert.equal(await removePlugin.count(), 1);
+        await pluginDialog.getByRole('button', {name: '关闭', exact: true}).click();
+        await pluginDialog.waitFor({state: 'hidden'});
         await page.getByRole('button', {name: /SSH.*交互式远程终端/}).click();
         assert.equal(await page.getByRole('dialog').getByLabel('协议', {exact: true}).inputValue(), '5');
         await page.getByRole('dialog').getByRole('button', {name: '取消', exact: true}).click();
@@ -98,6 +122,27 @@ const { once } = require('node:events');
         await page.getByText('00000000 11111111 10000000 00001101 00001010', {exact: true}).waitFor();
         await page.getByLabel('显示格式', {exact: true}).selectOption('decimal');
         await page.getByText('0 255 128 13 10', {exact: true}).waitFor();
+        // The byte view pages long frames while the clipboard still contains the whole frame.
+        await page.getByRole('button', {name: '清空', exact: true}).click();
+        const largeFrame = Buffer.alloc(513, 65);
+        largeFrame[512] = 255;
+        const largeHex = largeFrame.toString('hex');
+        // Use a length-prefixed frame so the result doesn't depend on TCP chunk boundaries.
+        await page.getByLabel('协议解析', {exact: true}).selectOption('length32');
+        await page.getByLabel('16进制字符串', {exact: true}).fill('00000201' + largeHex);
+        await page.getByRole('button', {name: '发送', exact: true}).click();
+        const frameLog = page.getByLabel('接收消息', {exact: true});
+        await frameLog.getByText('第 1–512 字节，共 513 字节', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '下一段', exact: true}).click();
+        await frameLog.getByText('255', {exact: true}).waitFor();
+        await page.getByLabel('16进制字符串', {exact: true}).fill('aa');
+        await frameLog.getByText('第 513–513 字节，共 513 字节', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '复制文本', exact: true}).click();
+        assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), Array.from(largeFrame).join(' '));
+        await page.getByLabel('显示格式', {exact: true}).selectOption('binary');
+        await frameLog.getByText('11111111', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '上一段', exact: true}).click();
+        assert.equal(await frameLog.getByRole('button', {name: '上一段', exact: true}).isEnabled(), false);
         await page.getByRole('button', {name: '清空', exact: true}).click();
         await page.getByLabel('协议解析', {exact: true}).selectOption('line');
         await page.getByLabel('显示格式', {exact: true}).selectOption('json');
@@ -153,6 +198,31 @@ const { once } = require('node:events');
         await page.getByRole('button', {name: '断开连接', exact: true}).waitFor();
         await sendAndReceive('03 04', '0x03 0x04');
         console.log('UI: TCP echo, peer disconnect/reconnect, renderer reload and command validation passed.');
+
+        // Import happened before there were any devices. A renderer reload must retain the decoder.
+        await pluginSelect.selectOption(example.id);
+        await page.getByRole('button', {name: '清空', exact: true}).click();
+        const hexInput = page.getByLabel('16进制字符串', {exact: true});
+        await hexInput.fill('01 02');
+        await hexInput.press('Enter');
+        await page.getByText(/待完成 2 字节/).waitFor();
+        await hexInput.fill('03 04 A0 A1 A2 A3');
+        await hexInput.press('Enter');
+        const received = page.getByLabel('接收消息', {exact: true});
+        await received.getByText('0x01 0x02 0x03 0x04', {exact: true}).waitFor();
+        await received.getByText('0xa0 0xa1 0xa2 0xa3', {exact: true}).waitFor();
+        await managerButton.click();
+        await removePlugin.click();
+        await pluginDialog.getByRole('button', {name: '确认移除', exact: true}).click();
+        await removePlugin.waitFor({state: 'hidden'});
+        await pluginDialog.getByRole('button', {name: '关闭', exact: true}).click();
+        await pluginDialog.waitFor({state: 'hidden'});
+        assert.equal(await pluginSelect.inputValue(), 'raw');
+        await received.getByText('0x01 0x02', {exact: true}).waitFor();
+        await page.reload();
+        await pluginSelect.waitFor();
+        assert.equal(await pluginSelect.getByRole('option', {name: example.name, exact: true}).count(), 0);
+        console.log('UI: invalid/duplicate import, documented decoder, persistence, TCP framing and removal passed.');
 
         await addDevice('UDP 回显测试', 4, String(await unusedPort('udp')), {port: udp.address().port});
         await sendAndReceive('55 aa 00 ff', '0x55 0xaa 0x00 0xff');
