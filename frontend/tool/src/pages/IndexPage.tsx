@@ -23,7 +23,6 @@ import {
   Add,
   ArrowDownward,
   Close,
-  ContentCopy,
   DeleteOutline,
   ExtensionOutlined,
   HubOutlined,
@@ -57,8 +56,9 @@ import { DeviceChannelType } from "../models/deviceChannelType";
 import { DeviceType } from "../models/deviceType";
 import { CommandType } from "../models/commandType";
 import { mono } from "../styles/mainTheme";
+import ReceiveCard, { receiveRecordKey } from "../components/receiveCard";
 
-import { decodeHistory, formatBytes } from "../protocols";
+import { createHistoryReader } from "../protocols";
 import { ProtocolPluginDialog, useProtocolPlugins } from "../components/protocolPlugins";
 
 const Home = (props: any) => {
@@ -84,8 +84,13 @@ const Home = (props: any) => {
   const history = useMemo(() => props.messages.filter(
     (item: any) => item.address === device?.address,
   ), [props.messages, device?.address]);
-  const decoded = useMemo(() => device?.deviceChannelType === DeviceChannelType.HttpServer
-    ? { records: history, errors: [], pending: 0 } : decodeHistory(history, protocol, plugins.registry), [history, protocol, plugins.registry, device?.deviceChannelType]);
+  // Each view owns its decoder. Switching the device or parser replays the
+  // retained input; appending data to the current view preserves partial frames.
+  const activePlugin = plugins.registry.get(protocol);
+  const reader = useMemo(() => createHistoryReader(activePlugin), [device?.address, activePlugin]);
+  const decoded = useMemo(() => protocol === "raw" || device?.deviceChannelType === DeviceChannelType.HttpServer
+    ? { records: history, errors: [], pending: 0 } : reader(history),
+    [history, protocol, reader, device?.deviceChannelType]);
   const messages = decoded.records;
   const http = device?.deviceChannelType === DeviceChannelType.HttpServer;
   const remote = device && device.deviceChannelType >= DeviceChannelType.Ssh;
@@ -448,7 +453,7 @@ const Home = (props: any) => {
                   {protocolOptions.map(plugin => <option key={plugin.id} value={plugin.id}>{plugin.name}</option>)}
                 </TextField>
                 {protocol !== "raw" && <Typography variant="caption" color="text.secondary">
-                  从保留记录起点解析；连接中途切换或历史截断时，请清空后从完整报文开始接收。待完成 {decoded.pending} 字节。
+                  切换解析方式后如帧边界不符，请清空并从完整报文开始接收。待完成 {decoded.pending} 字节。
                 </Typography>}
                 {!!decoded.errors.length && <Typography role="alert" variant="caption" color="error">
                   {decoded.errors[0]}；可切换“原始数据”查看原始字节。
@@ -507,95 +512,8 @@ const Home = (props: any) => {
                       </Typography>
                     </Stack>
                   ) : (
-                    messages.map((item: any, index: number) => (
-                      <Paper
-                        key={index}
-                        sx={{
-                          p: 1.5,
-                          mb: 1,
-                          border: "1px solid",
-                          borderColor: "#e7edf1",
-                          borderRadius: 2,
-                        }}
-                      >
-                        <Stack
-                          direction="row"
-                          alignItems="center"
-                          spacing={1}
-                          sx={{ mb: 1 }}
-                        >
-                          <Box
-                            sx={{
-                              width: 5,
-                              height: 5,
-                              borderRadius: "50%",
-                              bgcolor: "primary.main",
-                            }}
-                          />
-                          <Typography
-                            sx={{
-                              fontSize: 10,
-                              color: "primary.main",
-                              fontWeight: 700,
-                              letterSpacing: 0.8,
-                            }}
-                          >
-                            RECEIVED
-                          </Typography>
-                          <Typography
-                            variant="caption"
-                            sx={{
-                              fontFamily: mono,
-                              fontSize: 10,
-                              color: "text.secondary",
-                            }}
-                          >
-                            {new Date(item.time).toLocaleTimeString("zh-CN", {
-                              hour12: false,
-                            })}
-                          </Typography>
-                          <Box sx={{ flex: "1 !important" }} />
-                          <Tooltip
-                            title={
-                              http || display !== "hex"
-                                ? "复制文本"
-                                : "复制数组到剪切板"
-                            }
-                          >
-                            <IconButton
-                              size="small"
-                              aria-label={
-                                http || display !== "hex"
-                                  ? "复制文本"
-                                  : "复制数组到剪切板"
-                              }
-                              onClick={() =>
-                                props.copyText(
-                                  !http && display !== "hex"
-                                    ? formatBytes(new Uint8Array(item.message), display)
-                                    : item.message,
-                                )
-                              }
-                            >
-                              <ContentCopy sx={{ fontSize: 14 }} />
-                            </IconButton>
-                          </Tooltip>
-                        </Stack>
-                        <Typography
-                          component="div"
-                          sx={{
-                            fontFamily: mono,
-                            fontSize: 12,
-                            lineHeight: 1.9,
-                            whiteSpace: "pre-wrap",
-                            overflowWrap: "anywhere",
-                          }}
-                        >
-                          {http
-                            ? item.message
-                            : formatBytes(new Uint8Array(item.message), display)}
-                        </Typography>
-                      </Paper>
+                    messages.map((item: any) => (
+                      <ReceiveCard key={receiveRecordKey(item)} item={item} display={display} copyText={props.copyText} />
                     ))
                   )}
                 </Box>

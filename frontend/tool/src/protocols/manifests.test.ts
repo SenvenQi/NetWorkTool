@@ -95,7 +95,7 @@ describe("imported protocol manifests", () => {
     expect(decoder.pending()).toBe(1);
   });
 
-  it("allows a split delimiter after exactly 1 MiB and rejects a mismatched suffix beyond it", () => {
+  it("allows a split delimiter after exactly 1 MiB and resynchronizes when its prefix mismatches", () => {
     const data = new Uint8Array(MAX_FRAME_BYTES);
     const decoder = delimited("0D0A");
     expect(decoder.push(data)).toEqual([]);
@@ -108,7 +108,30 @@ describe("imported protocol manifests", () => {
     const overflow = delimited("0D0A");
     overflow.push(data);
     overflow.push(bytes(13));
-    expect(() => overflow.push(bytes(88))).toThrow();
+    // The second CR overflows the payload and starts the delimiter for the bad frame.
+    expect(overflow.push(bytes(13))).toEqual([]);
+    expect(overflow.takeErrors?.()).toHaveLength(1);
+    expect(overflow.push(bytes(10, 65, 13, 10))).toEqual([bytes(65)]);
+    expect(overflow.takeErrors?.()).toEqual([]);
+  });
+
+  it("discards a long unterminated tail and reports each oversize frame only once", () => {
+    const decoder = delimited("0D 0A");
+    const oversized = new Uint8Array(MAX_FRAME_BYTES + 1);
+    decoder.push(oversized);
+    expect(decoder.takeErrors?.()).toHaveLength(1);
+    decoder.push(oversized);
+    expect(decoder.takeErrors?.()).toEqual([]);
+    // A lone LF does not end the bad frame. The second CRLF ends the good frame.
+    expect(decoder.push(bytes(10, 65, 13, 10, 66, 13, 10))).toEqual([bytes(66)]);
+    expect(decoder.takeErrors?.()).toEqual([]);
+
+    // Multiple new bad frames between reads produce one bounded error summary.
+    decoder.push(oversized);
+    decoder.push(bytes(13, 10));
+    decoder.push(oversized);
+    expect(decoder.takeErrors?.()).toHaveLength(1);
+    expect(decoder.takeErrors?.()).toEqual([]);
   });
 
   it("retains the newest 1000 records when a chunk contains thousands of frames", () => {

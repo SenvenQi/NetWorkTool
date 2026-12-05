@@ -122,6 +122,27 @@ const { once } = require('node:events');
         await page.getByText('00000000 11111111 10000000 00001101 00001010', {exact: true}).waitFor();
         await page.getByLabel('显示格式', {exact: true}).selectOption('decimal');
         await page.getByText('0 255 128 13 10', {exact: true}).waitFor();
+        // The byte view pages long frames while the clipboard still contains the whole frame.
+        await page.getByRole('button', {name: '清空', exact: true}).click();
+        const largeFrame = Buffer.alloc(513, 65);
+        largeFrame[512] = 255;
+        const largeHex = largeFrame.toString('hex');
+        // Use a length-prefixed frame so the result doesn't depend on TCP chunk boundaries.
+        await page.getByLabel('协议解析', {exact: true}).selectOption('length32');
+        await page.getByLabel('16进制字符串', {exact: true}).fill('00000201' + largeHex);
+        await page.getByRole('button', {name: '发送', exact: true}).click();
+        const frameLog = page.getByLabel('接收消息', {exact: true});
+        await frameLog.getByText('第 1–512 字节，共 513 字节', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '下一段', exact: true}).click();
+        await frameLog.getByText('255', {exact: true}).waitFor();
+        await page.getByLabel('16进制字符串', {exact: true}).fill('aa');
+        await frameLog.getByText('第 513–513 字节，共 513 字节', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '复制文本', exact: true}).click();
+        assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), Array.from(largeFrame).join(' '));
+        await page.getByLabel('显示格式', {exact: true}).selectOption('binary');
+        await frameLog.getByText('11111111', {exact: true}).waitFor();
+        await frameLog.getByRole('button', {name: '上一段', exact: true}).click();
+        assert.equal(await frameLog.getByRole('button', {name: '上一段', exact: true}).isEnabled(), false);
         await page.getByRole('button', {name: '清空', exact: true}).click();
         await page.getByLabel('协议解析', {exact: true}).selectOption('line');
         await page.getByLabel('显示格式', {exact: true}).selectOption('json');

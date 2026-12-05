@@ -1,6 +1,8 @@
+import { delimitedDecoder } from "./delimited";
 import {
   MAX_FRAME_BYTES,
   ProtocolDecoder,
+  ProtocolPlugin,
   ProtocolRegistry,
   protocolRegistry,
 } from "./index";
@@ -92,12 +94,6 @@ export function loadPluginManifests(serialized: string | null): PluginManifest[]
   return result;
 }
 
-// A single receive block can contain more frames than the receive pane retains.
-function keepFrame(frames: Uint8Array[], frame: Uint8Array) {
-  frames.push(frame);
-  if (frames.length === 2000) frames.splice(0, 1000);
-}
-
 function fixedDecoder(size: number): ProtocolDecoder {
   let partial: Uint8Array | undefined;
   let used = 0;
@@ -133,54 +129,23 @@ function fixedDecoder(size: number): ProtocolDecoder {
   };
 }
 
-function delimiterDecoder(hex: string): ProtocolDecoder {
-  const delimiter = Uint8Array.from(hex.split(" "), byte => parseInt(byte, 16));
-  // Prefix fallback lets self-overlapping delimiters match across arbitrary receive blocks.
-  const prefix = new Uint8Array(delimiter.length);
-  for (let i = 1, j = 0; i < delimiter.length; i++) {
-    while (j > 0 && delimiter[i] !== delimiter[j]) j = prefix[j - 1];
-    if (delimiter[i] === delimiter[j]) j++;
-    prefix[i] = j;
-  }
-  let matched = 0;
-  let used = 0;
-  let partial = new Uint8Array(256);
-  return {
-    pending: () => used,
-    push(bytes) {
-      const frames: Uint8Array[] = [];
-      for (let i = 0; i < bytes.length; i++) {
-        const byte = bytes[i];
-        if (used === partial.length) {
-          const larger = new Uint8Array(Math.min(used * 2, MAX_FRAME_BYTES + delimiter.length));
-          larger.set(partial);
-          partial = larger;
-        }
-        partial[used++] = byte;
-        while (matched > 0 && byte !== delimiter[matched]) matched = prefix[matched - 1];
-        if (byte === delimiter[matched]) matched++;
-        if (used - matched > MAX_FRAME_BYTES) {
-          used = matched = 0;
-          throw new Error("报文超过 1 MiB");
-        }
-        if (matched === delimiter.length) {
-          keepFrame(frames, partial.slice(0, used - matched));
-          used = matched = 0;
-        }
-      }
-      return frames.slice(-1000);
-    },
-  };
-}
+// Importing or removing a different manifest must not restart the active decoder.
+const compiledPlugins = new WeakMap<PluginManifest, ProtocolPlugin>();
 
 export function createPluginRegistry(manifests: PluginManifest[]): ProtocolRegistry {
   const registry = new ProtocolRegistry();
   for (const plugin of protocolRegistry.list()) registry.register(plugin);
-  for (const { id, name, framing } of manifests) {
-    registry.register({
-      id, name,
-      create: () => framing.type === "fixed" ? fixedDecoder(framing.bytes) : delimiterDecoder(framing.hex),
-    });
+  for (const manifest of manifests) {
+    let plugin = compiledPlugins.get(manifest);
+    if (!plugin) {
+      const { id, name, framing } = manifest;
+      const create = framing.type === "fixed"
+        ? () => fixedDecoder(framing.bytes)
+        : () => delimitedDecoder(Uint8Array.from(framing.hex.split(" "), byte => parseInt(byte, 16)));
+      plugin = { id, name, create };
+      compiledPlugins.set(manifest, plugin);
+    }
+    registry.register(plugin);
   }
   return registry;
 }

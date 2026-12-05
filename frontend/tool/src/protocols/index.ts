@@ -1,14 +1,20 @@
+import { formatJsonText } from "./formatJson";
+
+import { delimitedDecoder, MAX_FRAME_BYTES } from "./delimited";
+
 /** Build-time protocol plugins. Each decoder belongs to one receive history. */
 export interface ProtocolDecoder {
   push(bytes: Uint8Array): Uint8Array[];
   pending(): number;
+  /** Drain recoverable frame errors after push without discarding sibling frames. */
+  takeErrors?(): string[];
 }
 export interface ProtocolPlugin {
   id: string;
   name: string;
   create(): ProtocolDecoder;
 }
-export const MAX_FRAME_BYTES = 1024 * 1024;
+export { MAX_FRAME_BYTES };
 export class ProtocolRegistry {
   private plugins = new Map<string, ProtocolPlugin>();
   register(plugin: ProtocolPlugin) {
@@ -23,7 +29,7 @@ export class ProtocolRegistry {
     return plugin;
   }
 }
-function framed(mode: "line" | "length"): ProtocolDecoder {
+function lengthDecoder(): ProtocolDecoder {
   let pending = new Uint8Array(0);
   return {
     pending: () => pending.length,
@@ -34,24 +40,16 @@ function framed(mode: "line" | "length"): ProtocolDecoder {
       const frames: Uint8Array[] = [];
       let start = 0;
       while (start < merged.length) {
-        if (mode === "line") {
-          const end = merged.indexOf(10, start);
-          if (end < 0) break;
-          if (end - start > MAX_FRAME_BYTES) throw new Error("报文超过 1 MiB");
-          frames.push(merged.slice(start, end > start && merged[end - 1] === 13 ? end - 1 : end));
-          start = end + 1;
-        } else {
-          if (merged.length - start < 4) break;
-          const length = new DataView(merged.buffer, merged.byteOffset + start, 4).getUint32(0);
-          if (length > MAX_FRAME_BYTES) throw new Error("长度字段超过 1 MiB，请检查协议选择");
-          if (merged.length - start - 4 < length) break;
-          frames.push(merged.slice(start + 4, start + 4 + length));
-          start += 4 + length;
-        }
+        if (merged.length - start < 4) break;
+        const length = new DataView(merged.buffer, merged.byteOffset + start, 4).getUint32(0);
+        if (length > MAX_FRAME_BYTES) throw new Error("长度字段超过 1 MiB，请检查协议选择");
+        if (merged.length - start - 4 < length) break;
+        frames.push(merged.slice(start + 4, start + 4 + length));
+        start += 4 + length;
         if (frames.length >= 2000) frames.splice(0, frames.length - 1000);
       }
       pending = merged.slice(start);
-      if (pending.length > MAX_FRAME_BYTES + (mode === "length" ? 4 : 0)) {
+      if (pending.length > MAX_FRAME_BYTES + 4) {
         pending = new Uint8Array(0);
         throw new Error("未完成报文超过 1 MiB");
       }
@@ -61,38 +59,86 @@ function framed(mode: "line" | "length"): ProtocolDecoder {
 }
 export const protocolRegistry = new ProtocolRegistry();
 protocolRegistry.register({ id: "raw", name: "原始数据", create: () => ({ push: bytes => [bytes], pending: () => 0 }) });
-protocolRegistry.register({ id: "line", name: "按行 LF / CRLF", create: () => framed("line") });
-protocolRegistry.register({ id: "length32", name: "4 字节大端长度", create: () => framed("length") });
+protocolRegistry.register({ id: "line", name: "按行 LF / CRLF", create: () => delimitedDecoder(Uint8Array.of(10), true) });
+protocolRegistry.register({ id: "length32", name: "4 字节大端长度", create: lengthDecoder });
 export type DisplayFormat = "hex" | "text" | "json" | "binary" | "decimal";
 export function formatBytes(bytes: Uint8Array, format: string): string {
   if (format === "hex") return Array.from(bytes, byte => "0x" + byte.toString(16).padStart(2, "0")).join(" ");
   if (format === "binary") return Array.from(bytes, byte => byte.toString(2).padStart(8, "0")).join(" ");
   if (format === "decimal") return Array.from(bytes).join(" ");
   const text = new TextDecoder().decode(bytes);
-  if (format === "json") {
-    try { return JSON.stringify(JSON.parse(text), null, 2); }
-    catch { return `无效 JSON（保留原文）\n${text}`; }
-  }
-  return text;
+  return format === "json" ? formatJsonText(text) : text;
 }
-export function decodeHistory(messages: any[], id: string, registry: ProtocolRegistry = protocolRegistry) {
-  const records: any[] = [];
-  const errors: string[] = [];
-  let decoder = registry.get(id).create();
-  let generation = messages[0]?.streamGeneration;
-  for (const message of messages) {
-    if (message.streamGeneration !== generation) {
-      decoder = registry.get(id).create();
-      generation = message.streamGeneration;
+export interface ReceiveBlock {
+  message: ArrayLike<number>;
+  streamGeneration?: number;
+  time?: number;
+  address?: string;
+}
+
+type Frame = ReceiveBlock & { message: Uint8Array };
+type History = { records: Frame[]; errors: string[]; pending: number };
+
+// Redux appends immutable receive blocks and evicts from the front. Keep the
+// decoder at the last consumed byte even as the first retained block changes.
+export function createHistoryReader(plugin: ProtocolPlugin) {
+  let decoder = plugin.create();
+  let previous: readonly ReceiveBlock[] = [];
+  let generation: number | undefined;
+  let snapshot: History = { records: [], errors: [], pending: 0 };
+  const sourceOf = new WeakMap<Frame, ReceiveBlock>();
+  let notices: { block: ReceiveBlock; text: string }[] = [];
+
+  return (blocks: readonly ReceiveBlock[]): History => {
+    // Check that the new prefix is exactly the old suffix. An empty overlap
+    // means a clear, replaced history, or a gap: replay with a fresh decoder.
+    const start = previous.indexOf(blocks[0]);
+    const overlap = start < 0 ? 0 : previous.length - start;
+    const continues = overlap > 0 && overlap <= blocks.length
+      && previous.slice(start).every((block, index) => block === blocks[index]);
+    if (continues && start === 0 && overlap === blocks.length) return snapshot;
+
+    let records: Frame[] = [];
+    if (continues) {
+      if (start === 0) {
+        records = snapshot.records.slice();
+      } else {
+        const retained = new Set(blocks.slice(0, overlap));
+        records = snapshot.records.filter(frame => retained.has(sourceOf.get(frame)!));
+        notices = notices.filter(notice => retained.has(notice.block));
+      }
+    } else {
+      if (previous.length) decoder = plugin.create();
+      generation = blocks[0]?.streamGeneration;
+      notices = [];
     }
-    try {
-      for (const bytes of decoder.push(new Uint8Array(message.message)))
-        records.push({ ...message, message: bytes });
-      if (records.length > 1000) records.splice(0, records.length - 1000);
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
-      decoder = registry.get(id).create();
+
+    for (let i = continues ? overlap : 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      if (generation !== block.streamGeneration) {
+        decoder = plugin.create();
+        generation = block.streamGeneration;
+      }
+      try {
+        for (const bytes of decoder.push(new Uint8Array(block.message))) {
+          const frame = { ...block, message: bytes };
+          sourceOf.set(frame, block);
+          records.push(frame);
+        }
+        for (const text of decoder.takeErrors?.() ?? []) notices.push({ block, text });
+      } catch (error) {
+        notices.push({ block, text: error instanceof Error ? error.message : String(error) });
+        decoder = plugin.create();
+      }
+      if (records.length > 1000) records = records.slice(-1000);
+      if (notices.length > 1000) notices = notices.slice(-1000);
     }
-  }
-  return { records: records.slice(-1000), errors, pending: decoder.pending() };
+    previous = blocks;
+    snapshot = { records, errors: notices.map(notice => notice.text), pending: decoder.pending() };
+    return snapshot;
+  };
+}
+
+export function decodeHistory(messages: readonly ReceiveBlock[], id: string, registry: ProtocolRegistry = protocolRegistry) {
+  return createHistoryReader(registry.get(id))(messages);
 }
