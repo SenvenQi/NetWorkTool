@@ -30,10 +30,14 @@ export default function DeviceDialog(props: any) {
   };
   useEffect(() => {
     if (props.open) {
-      setName("");
+      setName(props.editing?.name ?? "");
       changeChannel(props.initialChannel ?? 0);
+      if (props.editing) {
+        setAddress(props.editing.address);
+        setOptions(props.editing.option);
+      }
     }
-  }, [props.open, props.initialChannel]);
+  }, [props.open, props.initialChannel, props.editing]);
   const nativeDevice = channel === 1 || channel === 3;
   const addresses = channel === 1 ? props.ports : props.hidPaths;
   const hints = [
@@ -53,7 +57,7 @@ export default function DeviceDialog(props: any) {
       maxWidth="sm"
     >
       <DialogTitle>
-        新建连接
+        {props.editing ? "编辑连接" : "新建连接"}
         <Typography
           variant="body2"
           color="text.secondary"
@@ -103,6 +107,7 @@ export default function DeviceDialog(props: any) {
               <option value="">
                 请选择{channel === 1 ? "串口" : "HID 设备"}
               </option>
+              {address && !addresses.some((item: any) => item.path === address) && <option value={address}>{address}</option>}
               {addresses.map((item: any) => (
                 <option key={item.path} value={item.path}>
                   {channel === 1 ? item.path : item.product || item.path}

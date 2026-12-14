@@ -1,4 +1,4 @@
-import { app, dialog } from 'electron'
+import { app, dialog, safeStorage } from 'electron'
 import { readFile, stat } from 'fs/promises';
 import path from 'path';
 import { IDeviceManager } from '../domains/ideviceManager';
@@ -32,6 +32,21 @@ export class DeviceController {
         @IDeviceContext private readonly deviceRepo: IDeviceContext) {
     }
 
+    private readonly busy = new Set<string>();
+
+    private canRemember() {
+        return safeStorage.isEncryptionAvailable() &&
+            (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
+    }
+
+    private async savedLogin(id: string) {
+        if (!this.canRemember()) return null;
+        const encrypted = await this.deviceRepo.getCredential(id);
+        if (!encrypted) return null;
+        try { return JSON.parse(safeStorage.decryptString(Buffer.from(encrypted, "base64"))); }
+        catch { return null; }
+    }
+
     private remote(address: string) {
         const device = this.deviceManager.deviceClients.find(client => client.address === address);
         if (!(device instanceof SshDeviceClient)) throw new Error("SSH/SFTP 未连接");
@@ -41,8 +56,10 @@ export class DeviceController {
     async inspectSshHost(address: string) {
         const device = await this.deviceRepo.getDevice(address);
         if (!device || ![5, 6].includes(device.channelType)) throw new Error("无效的 SSH/SFTP 配置");
-        return {fingerprint: await inspectSshHost(address, device.channelType === 5 ? "ssh" : "sftp"),
-            username: JSON.parse(device.option || "{}").username || ""};
+        const fingerprint = await inspectSshHost(address, device.channelType === 5 ? "ssh" : "sftp");
+        const login = await this.savedLogin(device.id);
+        const savedUsername = login?.hostKey === fingerprint ? login.username : "";
+        return {fingerprint, savedUsername, canRemember: this.canRemember(), username: savedUsername || JSON.parse(device.option || "{}").username || ""};
     }
 
     async chooseSshKey() {
@@ -54,9 +71,29 @@ export class DeviceController {
     }
 
     async connectRemote(data: any) {
-        const device = await this.deviceRepo.getDevice(data?.address);
-        if (!device || ![5, 6].includes(device.channelType)) throw new Error("无效的 SSH/SFTP 配置");
-        return this.mediator.send(new ConnectDeviceRequest(data));
+        const address = data?.address;
+        if (this.busy.has(address) || this.deviceManager.isActive(address)) throw new Error("设备正在连接或已连接");
+        this.busy.add(address);
+        try {
+            const device = await this.deviceRepo.getDevice(address);
+            if (!device || ![5, 6].includes(device.channelType)) throw new Error("无效的 SSH/SFTP 配置");
+            const auth = {...data.auth};
+            if (data.useSaved) {
+                const saved = await this.savedLogin(device.id);
+                if (!saved || saved.hostKey !== auth.hostKey || saved.username !== auth.username)
+                    throw new Error("请重新输入密码");
+                auth.password = saved.password;
+            }
+            let encrypted: string = null;
+            if (data.remember && auth.password && !auth.privateKey) {
+                if (!this.canRemember()) throw new Error("系统安全存储不可用");
+                encrypted = safeStorage.encryptString(JSON.stringify({
+                    username: auth.username, password: auth.password, hostKey: auth.hostKey
+                })).toString("base64");
+            }
+            await this.mediator.send(new ConnectDeviceRequest({address, auth}));
+            await this.deviceRepo.setCredential(device.id, encrypted);
+        } finally { this.busy.delete(address); }
     }
 
     remoteSnapshot(address: string) {
@@ -109,6 +146,21 @@ export class DeviceController {
     }
     max() {
         this.windowService.max()
+    }
+
+    async editDevice(input: any) {
+        const address = input.originalAddress;
+        if (this.busy.has(address) || this.deviceManager.isActive(address))
+            throw new Error("请先断开连接再编辑");
+        this.busy.add(address);
+        try {
+            const data = validateDevice(input);
+            const device = await this.deviceRepo.updateDevice(address, {
+                address: data.address, name: data.name, channelType: data.deviceChannelType,
+                type: data.deviceType, option: JSON.stringify(data.option)
+            });
+            this.windowService.sendMessage({type: "CALL_BACK_ADD_DEVICE", data: {...device, originalAddress: address}});
+        } finally { this.busy.delete(address); }
     }
 
     addDevice(message: any) {

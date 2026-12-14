@@ -33,7 +33,7 @@ function* removeDeviceAsync(action) {
 
 function* addDeviceAsync(action) {
     if (action.data) {
-        yield window.api.send('device/addDevice', action.data)
+        yield window.api.send(action.data.originalAddress ? 'device/editDevice' : 'device/addDevice', action.data)
     }
 }
 

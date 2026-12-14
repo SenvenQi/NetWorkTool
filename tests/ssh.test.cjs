@@ -150,3 +150,43 @@ test('SFTP peer disconnect rejects active transfers and removes local partial fi
     await rejected; await waitFor(() => !client.state);
     assert.deepEqual(await fs.readdir(local), []);
 });
+
+test('remembered login is bound to the profile, user and host key, and cleared after opting out', async t => {
+    require('electron');
+    const original = require.cache[require.resolve('electron')].exports;
+    const encrypted = Buffer.from('test-keyring-ciphertext');
+    let stored, payload;
+    require.cache[require.resolve('electron')].exports = {safeStorage: {
+        isEncryptionAvailable: () => true,
+        getSelectedStorageBackend: () => 'gnome_libsecret',
+        encryptString: value => { payload = value; return encrypted; },
+        decryptString: value => { assert.deepEqual(value, encrypted); return payload; }
+    }};
+    t.after(() => { require.cache[require.resolve('electron')].exports = original; });
+    const {DeviceController} = require('../dist/controllers/deviceController');
+    const server = await createSshServer();
+    t.after(() => server.close());
+    const address = 'ssh://127.0.0.1:' + server.port;
+    const profile = {id: 'profile', channelType: 5, option: '{}'};
+    const repo = {
+        getDevice: async () => profile,
+        getCredential: async id => { assert.equal(id, profile.id); return stored; },
+        setCredential: async (id, value) => { assert.equal(id, profile.id); stored = value; }
+    };
+    const mediator = {send: async request => assert.equal(request.deivce.auth.password, 'test-password')};
+    const manager = {isActive: () => true};
+    const controller = new DeviceController(mediator, null, null, manager, repo);
+    await assert.rejects(controller.editDevice({originalAddress: address}), /先断开/);
+    manager.isActive = () => false;
+    const auth = {username: 'tester', hostKey: server.fingerprint};
+    await controller.connectRemote({address, remember: true, auth: {...auth, password: 'test-password'}});
+    assert.equal(stored, encrypted.toString('base64'));
+    const inspected = await controller.inspectSshHost(address);
+    assert.equal(inspected.savedUsername, 'tester');
+    assert.ok(!JSON.stringify(inspected).includes('test-password'));
+    for (const changed of [{username: 'other'}, {hostKey: 'different'}]) {
+        await assert.rejects(controller.connectRemote({address, useSaved: true, auth: {...auth, ...changed}}), /重新输入/);
+    }
+    await controller.connectRemote({address, useSaved: true, remember: false, auth});
+    assert.equal(stored, null);
+});

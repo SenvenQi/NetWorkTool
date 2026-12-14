@@ -1,6 +1,5 @@
 import { AsyncQueue } from "../../commons/asyncQueue";
 import {Device} from "../entities/device";
-import {DbDevice} from "../dbDevice";
 import {IDeviceContext} from "../../domains/ideviceContext";
 import {IDatabaseManager} from "./DatabaseManager";
 import {Command} from "../entities/command";
@@ -49,16 +48,26 @@ export class DeviceRepo implements IDeviceContext {
         return await this.databaseManager.dataSource.getRepository(Device).find()
     }
 
-    public async updateDevice(device: DbDevice) {
-        return this.writes.run(async () => {
-            await this.databaseManager.ready;
-            const deviceRepository = this.databaseManager.dataSource.getRepository(Device)
-            const result = await deviceRepository.findOneBy({address: device.address})
-            if (!result) throw new Error("Device not found");
-            result.address = device.address
-            result.channelType = device.channelType
-            return await deviceRepository.save(result);
-        });
+    async getCredential(id: string) {
+        const device = await this.databaseManager.dataSource.getRepository(Device)
+            .findOne({where: {id}, select: {id: true, credential: true}});
+        return device?.credential;
+    }
+
+    async setCredential(id: string, credential: string) {
+        await this.writes.run(() => this.databaseManager.dataSource.manager.update(Device, {id}, {credential}));
+    }
+
+    async updateDevice(address: string, changes: Partial<Device>) {
+        return this.writes.run(() => this.databaseManager.dataSource.transaction(async manager => {
+            const device = await manager.findOneBy(Device, {address});
+            if (!device) throw new Error("设备不存在");
+            if (address !== changes.address && await manager.findOneBy(Device, {address: changes.address}))
+                throw new Error("不可使用已有设备地址");
+            if (address !== changes.address || device.channelType !== changes.channelType || device.option !== changes.option)
+                device.credential = null;
+            return manager.save(Object.assign(device, changes));
+        }));
     }
 
     public async loadCommand() {
