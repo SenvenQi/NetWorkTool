@@ -24,6 +24,10 @@ export default function RemoteConnectDialog({ device, close }: any) {
   const [password, setPassword] = useState("");
   const [privateKey, setPrivateKey] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [savedUsername, setSavedUsername] = useState("");
+  const [canRemember, setCanRemember] = useState(false);
+  const useSaved = Boolean(savedUsername && savedUsername === username && !password);
   const [method, setMethod] = useState("password");
   const [fingerprint, setFingerprint] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -41,6 +45,9 @@ export default function RemoteConnectDialog({ device, close }: any) {
       .send("device/inspectSshHost", device.address)
       .then((result: any) => {
         if (active) {
+          setRemember(Boolean(result.savedUsername));
+          setSavedUsername(result.savedUsername || "");
+          setCanRemember(Boolean(result.canRemember));
           setFingerprint(result.fingerprint);
           setUsername((value) => value || result.username);
         }
@@ -61,6 +68,8 @@ export default function RemoteConnectDialog({ device, close }: any) {
     try {
       await window.api.send("device/connectRemote", {
         address: device.address,
+        remember: method === "password" && remember,
+        useSaved: method === "password" && useSaved,
         auth: {
           username,
           hostKey: fingerprint,
@@ -150,14 +159,20 @@ export default function RemoteConnectDialog({ device, close }: any) {
             <option value="key">私钥</option>
           </TextField>
           {method === "password" ? (
-            <TextField
-              label="密码"
-              type="password"
-              value={password}
-              disabled={connecting}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="new-password"
-            />
+            <>
+              <TextField
+                helperText={useSaved ? "已保存密码，输入可替换" : undefined}
+                label="密码"
+                type="password"
+                value={password}
+                disabled={connecting}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="new-password"
+              />
+              <FormControlLabel control={<Checkbox checked={remember} disabled={!canRemember || connecting}
+                onChange={event => setRemember(event.target.checked)} />}
+                label={canRemember ? "记住密码" : "系统安全存储不可用，无法记住密码"} />
+            </>
           ) : (
             <>
               <Button
@@ -193,7 +208,7 @@ export default function RemoteConnectDialog({ device, close }: any) {
             </>
           )}
           <Typography variant="caption" color="text.secondary">
-            密码、私钥和口令仅用于本次连接，不保存到设备配置。
+            私钥和私钥口令仅用于本次连接。
           </Typography>
         </Stack>
       </DialogContent>
@@ -207,7 +222,7 @@ export default function RemoteConnectDialog({ device, close }: any) {
             loading ||
             !confirmed ||
             !username.trim() ||
-            !(method === "password" ? password : privateKey)
+            !(method === "password" ? password || useSaved : privateKey)
           }
         >
           {connecting ? "连接中…" : "连接"}

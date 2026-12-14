@@ -16,6 +16,9 @@ export class Device {
     @Column()
     option: string;
 
+    @Column({type: "text", nullable: true, select: false})
+    credential?: string;
+
     @Column("int")
     type: number;
 

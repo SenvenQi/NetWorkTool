@@ -43,6 +43,7 @@ function reducer(state: any = initialState, action: any) {
                 deviceType: item.type,
                 state: item.state === true,
                 name: item.name,
+                option: JSON.parse(item.option || "{}"),
                 selected: false,
                 deviceChannelType: item.channelType,
                 address: item.address
@@ -84,6 +85,7 @@ function reducer(state: any = initialState, action: any) {
                 deviceType: action.data.type,
                 state: false,
                 name: action.data.name,
+                option: JSON.parse(action.data.option || "{}"),
                 selected: false,
                 deviceChannelType: action.data.channelType,
                 address: action.data.address
@@ -91,7 +93,11 @@ function reducer(state: any = initialState, action: any) {
             return {
                 ...state,
                 deviceSaveStatus: "success",
-                devices: [...state.devices.map((item: any) => ({...item, selected: false})), device],
+                messages: action.data.originalAddress && action.data.originalAddress !== device.address
+                    ? state.messages.filter((item: any) => item.address !== action.data.originalAddress) : state.messages,
+                devices: action.data.originalAddress
+                    ? state.devices.map((item: any) => item.address === action.data.originalAddress ? device : item)
+                    : [...state.devices.map((item: any) => ({...item, selected: false})), device],
                 selectedDevice: device
             };
         case actionTypes.CALL_BACK_REMOVE_DEVICE:

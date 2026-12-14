@@ -24,6 +24,7 @@ import {
   ArrowDownward,
   Close,
   DeleteOutline,
+  EditOutlined,
   ExtensionOutlined,
   HubOutlined,
   Search,
@@ -63,6 +64,7 @@ import { ProtocolPluginDialog, useProtocolPlugins } from "../components/protocol
 
 const Home = (props: any) => {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
   const [initialChannel, setInitialChannel] = useState(0);
   const [search, setSearch] = useState("");
   const [onlineOnly, setOnlineOnly] = useState(false);
@@ -125,7 +127,8 @@ const Home = (props: any) => {
     setMessage("");
     setOpenCommand(false);
   }, [device?.address]);
-  const openDevice = (channel = 0) => {
+  const openDevice = (channel = 0, target: any = null) => {
+    setEditing(target);
     setInitialChannel(channel);
     props.getPorts();
     props.getHidDevices();
@@ -162,14 +165,15 @@ const Home = (props: any) => {
       props.enqueueSnackbar("请填写名称和地址", { variant: "error" });
       return;
     }
-    if (props.devices.some((item: any) => item.address === address.trim())) {
+    if (props.devices.some((item: any) => item.address !== editing?.address && item.address === address.trim())) {
       props.enqueueSnackbar("不可添加同地址设备", { variant: "error" });
       return;
     }
     props.addDevice({
       name: name.trim(),
       address: address.trim(),
-      deviceType,
+      originalAddress: editing?.address,
+      deviceType: editing?.deviceType ?? deviceType,
       deviceChannelType,
       option,
     });
@@ -315,6 +319,12 @@ const Home = (props: any) => {
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
             {connectedCount} 个连接运行中
           </Typography>
+          <Tooltip title={device?.state ? "请先断开连接再编辑" : "编辑选中的连接"}>
+            <span><IconButton size="small" aria-label="编辑连接" disabled={!device || device.state}
+              onClick={() => openDevice(device.deviceChannelType, device)}>
+              <EditOutlined fontSize="small" />
+            </IconButton></span>
+          </Tooltip>
           <Tooltip title="删除选中的连接">
             <span>
               <IconButton
@@ -782,6 +792,7 @@ const Home = (props: any) => {
       />}
       <DeviceDialog
         open={open}
+        editing={editing}
         initialChannel={initialChannel}
         pending={props.deviceSaveStatus === "pending"}
         ports={props.ports}

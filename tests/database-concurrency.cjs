@@ -19,7 +19,17 @@ app.whenReady().then(async () => {
         assert.equal((await repo.getAllDevice()).length, 1, 'Duplicate address must not be persisted');
         await repo.addDevice('next', 'localhost:1235', '{}', 0, 0);
         assert.equal((await repo.getAllDevice()).length, 2, 'A rejected write must not stop later writes');
-        console.log('Database concurrency checks passed.');
+        const original = await repo.getDevice('localhost:1234');
+        await repo.setCredential(original.id, 'encrypted-fixture');
+        await assert.rejects(repo.updateDevice(original.address, {...original, address: 'localhost:1235'}));
+        await repo.updateDevice(original.address, {...original, name: 'renamed'});
+        assert.equal(await repo.getCredential(original.id), 'encrypted-fixture');
+        const moved = await repo.updateDevice(original.address, {...original, address: 'localhost:1236'});
+        assert.equal(moved.id, original.id);
+        assert.equal(await repo.getDevice(original.address), null);
+        assert.equal(await repo.getCredential(original.id), null);
+        assert.equal((await repo.getAllDevice()).length, 2);
+        console.log('Database concurrency and device edit checks passed.');
         await dataSource.destroy(); app.exit(0);
     } catch(error) { console.error(error); await dataSource.destroy(); app.exit(1); }
 }).catch(error => { console.error(error); app.exit(1); });

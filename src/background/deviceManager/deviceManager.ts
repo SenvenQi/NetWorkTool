@@ -23,6 +23,10 @@ export default class DeviceManager implements IDeviceManager {
         this.windowService.sendMessage(data);
     }
 
+    isActive(address: string) {
+        return this.connecting.has(address) || this.deviceClients.some(client => client.address === address && client.state);
+    }
+
     addDeviceClient(deviceOptions: IDeviceOption): void | Promise<void> {
         let device = this.deviceClients.find(item => item.address === deviceOptions.address);
         if (!device) {

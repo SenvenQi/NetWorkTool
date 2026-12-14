@@ -8,7 +8,9 @@ export interface IDeviceContext{
     removeDevice(address:string):Promise<Device>;
     getDevice(address: string):Promise<Device>;
     getAllDevice():Promise<Device[]>;
-    updateDevice(device:any):Promise<Device>;
+    getCredential(id: string): Promise<string>;
+    setCredential(id: string, credential: string): Promise<void>;
+    updateDevice(address: string, device: Partial<Device>):Promise<Device>;
     loadCommand():Promise<Command[]>;
     addCommand(name:string,command:string):Promise<Command>;
 }

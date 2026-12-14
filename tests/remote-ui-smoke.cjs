@@ -51,7 +51,16 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight), true);
         }
         await addDevice('SSH 窗口测试', 5);
+        await button('编辑连接').click();
+        const edit = page.getByRole('dialog');
+        assert.equal(await edit.getByLabel('名称', {exact: true}).inputValue(), 'SSH 窗口测试');
+        await edit.getByLabel('名称', {exact: true}).fill('SSH 编辑测试');
+        await edit.getByRole('button', {name: '确定', exact: true}).click();
+        await edit.waitFor({state: 'hidden'});
         let dialog = await authDialog();
+        const remember = dialog.getByLabel('记住密码', {exact: true});
+        const canRemember = await remember.count() > 0;
+        if (canRemember) await remember.check();
         await dialog.getByLabel('密码', {exact: true}).fill('wrong-password');
         await dialog.getByRole('button', {name: '连接', exact: true}).click();
         await dialog.getByRole('alert').filter({hasText: /authentication/i}).waitFor();
@@ -59,6 +68,7 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
         await dialog.getByRole('button', {name: '连接', exact: true}).click();
         await dialog.waitFor({state: 'hidden'});
         await button('断开连接').waitFor();
+        assert.equal(await button('编辑连接').isEnabled(), false);
         const input = page.locator('.xterm-helper-textarea');
         await input.focus(); await input.pressSequentially('echo ui-shell-ok'); await input.press('Enter');
         await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('ui-shell-ok'));
@@ -68,6 +78,13 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
         await button('断开连接').click(); await button('连接').waitFor();
         dialog = await authDialog();
         assert.equal(await dialog.getByLabel('密码', {exact: true}).inputValue(), '');
+        if (canRemember) {
+            assert.equal(await dialog.getByLabel('记住密码', {exact: true}).isChecked(), true);
+            await dialog.getByRole('button', {name: '连接', exact: true}).click();
+            await dialog.waitFor({state: 'hidden'});
+            await button('断开连接').click();
+            dialog = await authDialog();
+        }
         await dialog.getByLabel('认证方式', {exact: true}).selectOption('key');
         await app.evaluate((_electron, filename) => { global.testFileDialogs.open = filename; }, privateKeyFile);
         await dialog.getByRole('button', {name: '选择私钥文件', exact: true}).click();
