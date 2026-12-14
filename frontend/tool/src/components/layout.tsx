@@ -7,7 +7,8 @@ import {
   Typography,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
-import { HubOutlined, Close, Remove, CropSquare } from "@mui/icons-material";
+import logo from "../logo.svg";
+import { Close, Remove, CropSquare } from "@mui/icons-material";
 
 const Titlebar = styled(Box)({ WebkitAppRegion: "drag" });
 const WindowButton = styled(IconButton)({ WebkitAppRegion: "no-drag" });
@@ -35,19 +36,7 @@ export default function Layout({ children }: any) {
         }}
       >
         <Stack direction="row" alignItems="center" spacing={1.2}>
-          <Box
-            sx={{
-              width: 28,
-              height: 28,
-              bgcolor: "primary.main",
-              color: "#fff",
-              borderRadius: "8px",
-              display: "grid",
-              placeItems: "center",
-            }}
-          >
-            <HubOutlined sx={{ fontSize: 18 }} />
-          </Box>
+          <img src={logo} width={28} height={28} alt="" />
           <Typography variant="subtitle2">网络测试工具</Typography>
           <Typography
             variant="caption"

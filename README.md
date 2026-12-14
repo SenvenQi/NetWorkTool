@@ -4,9 +4,9 @@ Electron + React 桌面工具，支持 TCP 客户端、UDP、HTTP 监听、串�
 
 ## 安装和使用协议插件
 
-从 **1.2.0** 起，TCP、UDP、串口和 HID 收发面板可以导入 JSON 协议插件。下载示例包并解压，在工作台右上角点 **协议插件 → 导入 JSON**，选择 `examples/plugins/demo-four.json`，然后在连接的 **协议解析** 中选择 **每四字节**。每收齐 4 字节就会显示一条记录。[Windows 安装包与示例包](https://github.com/SenvenQi/NetWorkTool/releases/tag/v1.2.0)
+从 **1.2.0** 起，TCP、UDP、串口和 HID 收发面板可以导入 JSON 协议插件。下载示例包并解压，在工作台右上角点 **协议插件 → 导入 JSON**，选择 `examples/plugins/demo-four.json`，然后在连接的 **协议解析** 中选择 **每四字节**。每收齐 4 字节就会显示一条记录。[Windows 安装包与示例包](https://github.com/SenvenQi/NetWorkTool/releases/latest)
 
-[中文指南：编写、导入、验证和移除插件](docs/protocol-plugins.md) · [下载离线指南及示例 ZIP](https://github.com/SenvenQi/NetWorkTool/releases/download/v1.2.0/protocol-plugin-kit.zip) · [定长 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-four.json) · [分隔符 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-crlf.json)
+[中文指南：编写、导入、验证和移除插件](docs/protocol-plugins.md) · [下载离线指南及示例 ZIP](https://github.com/SenvenQi/NetWorkTool/releases/latest/download/protocol-plugin-kit.zip) · [定长 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-four.json) · [分隔符 JSON 原文件](https://raw.githubusercontent.com/SenvenQi/NetWorkTool/v1.2.0/examples/plugins/demo-crlf.json)
 
 ## 开发与运行
 

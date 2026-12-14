@@ -22,6 +22,9 @@ export class WindowService implements IWindowService {
     createWindow() {
         this.mainWindow = new BrowserWindow({
             height: 600, width: 800, minWidth: 800, minHeight: 600, frame: false,
+            icon: app.isPackaged
+                ? path.join(__dirname, "out/logo192.png")
+                : path.join(__dirname, "../../frontend/tool/public/logo192.png"),
             webPreferences: {
                 webSecurity: true, nodeIntegration: false, contextIsolation: true,
                 preload: path.join(__dirname, "preload.js"),
