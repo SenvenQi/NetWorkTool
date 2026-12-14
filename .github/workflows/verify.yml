@@ -52,6 +52,8 @@ jobs:
         with:
           name: network-tool-windows-x64
           path: release-assets
+      - name: Package the plugin guide and examples
+        run: zip release-assets/protocol-plugin-kit.zip docs/protocol-plugins.md docs/images/plugin-import.png examples/plugins/*.json
       - name: Publish verified Windows release
         env:
           GH_TOKEN: ${{ github.token }}

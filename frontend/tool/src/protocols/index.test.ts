@@ -29,8 +29,29 @@ describe("protocol plugins", () => {
     expect(result.errors).toHaveLength(1);
     expect(formatBytes(result.records[0].message, "text")).toBe("A");
     expect(decodeHistory(messages, "raw").records).toHaveLength(2);
-    expect(() => protocolRegistry.get("line").create().push(new Uint8Array(MAX_FRAME_BYTES + 1))).toThrow(/1 MiB/);
   });
+  it("accepts exactly 1 MiB followed by a split CRLF terminator", () => {
+    const decoder = protocolRegistry.get("line").create();
+    expect(decoder.push(new Uint8Array(MAX_FRAME_BYTES))).toEqual([]);
+    expect(decoder.push(bytes("\r"))).toEqual([]);
+    const frames = decoder.push(bytes("\n"));
+    expect(frames).toHaveLength(1);
+    expect(frames[0].byteLength).toBe(MAX_FRAME_BYTES);
+    expect(decoder.takeErrors?.()).toEqual([]);
+  });
+
+  it("keeps good lines around an oversized line in the same receive block", () => {
+    const head = bytes("first\n");
+    const tail = bytes("\nlast\n");
+    const input = new Uint8Array(head.length + MAX_FRAME_BYTES + 1 + tail.length);
+    input.set(head);
+    input.set(tail, input.length - tail.length);
+    const decoded = decodeHistory([{ message: input }], "line");
+    expect(decoded.records.map(record => formatBytes(record.message, "text"))).toEqual(["first", "last"]);
+    expect(decoded.errors).toHaveLength(1);
+    expect(decoded.pending).toBe(0);
+  });
+
   it("does not join partial frames across reconnects", () => {
     const decoded = decodeHistory([
       { message: bytes("old"), streamGeneration: 0 },

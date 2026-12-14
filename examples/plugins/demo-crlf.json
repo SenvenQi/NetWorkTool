@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-crlf",
+  "name": "CRLF 文本帧",
+  "framing": {
+    "type": "delimiter",
+    "hex": "0D 0A"
+  }
+}
