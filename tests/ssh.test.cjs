@@ -154,13 +154,18 @@ test('SFTP peer disconnect rejects active transfers and removes local partial fi
 test('remembered login is bound to the profile, user and host key, and cleared after opting out', async t => {
     require('electron');
     const original = require.cache[require.resolve('electron')].exports;
-    const encrypted = Buffer.from('test-keyring-ciphertext');
-    let stored, payload;
+    const vault = new Map();
+    const writes = [];
+    let stored;
     require.cache[require.resolve('electron')].exports = {safeStorage: {
         isEncryptionAvailable: () => true,
         getSelectedStorageBackend: () => 'gnome_libsecret',
-        encryptString: value => { payload = value; return encrypted; },
-        decryptString: value => { assert.deepEqual(value, encrypted); return payload; }
+        encryptString: value => {
+            const key = 'test-keyring-ciphertext-' + vault.size;
+            vault.set(key, value);
+            return Buffer.from(key);
+        },
+        decryptString: value => { assert.ok(vault.has(value.toString())); return vault.get(value.toString()); }
     }};
     t.after(() => { require.cache[require.resolve('electron')].exports = original; });
     const {DeviceController} = require('../dist/controllers/deviceController');
@@ -171,22 +176,40 @@ test('remembered login is bound to the profile, user and host key, and cleared a
     const repo = {
         getDevice: async () => profile,
         getCredential: async id => { assert.equal(id, profile.id); return stored; },
-        setCredential: async (id, value) => { assert.equal(id, profile.id); stored = value; }
+        setCredential: async (id, value) => { assert.equal(id, profile.id); writes.push(value); stored = value; }
     };
-    const mediator = {send: async request => assert.equal(request.deivce.auth.password, 'test-password')};
+    let lastLogin;
+    const mediator = {send: async request => {
+        lastLogin = request.deivce.auth;
+        if (lastLogin.password === 'rejected') throw new Error('Authentication failed');
+    }};
     const manager = {isActive: () => true};
     const controller = new DeviceController(mediator, null, null, manager, repo);
     await assert.rejects(controller.editDevice({originalAddress: address}), /先断开/);
     manager.isActive = () => false;
     const auth = {username: 'tester', hostKey: server.fingerprint};
     await controller.connectRemote({address, remember: true, auth: {...auth, password: 'test-password'}});
-    assert.equal(stored, encrypted.toString('base64'));
+    const originalCipher = stored;
+    assert.ok(originalCipher);
     const inspected = await controller.inspectSshHost(address);
     assert.equal(inspected.savedUsername, 'tester');
     assert.ok(!JSON.stringify(inspected).includes('test-password'));
     for (const changed of [{username: 'other'}, {hostKey: 'different'}]) {
         await assert.rejects(controller.connectRemote({address, useSaved: true, auth: {...auth, ...changed}}), /重新输入/);
     }
+    await controller.connectRemote({address, useSaved: true, remember: true, auth});
+    assert.equal(lastLogin.password, 'test-password');
+    assert.equal(vault.size, 1);
+    await controller.connectRemote({address, remember: false, auth: {...auth, privateKey: 'test-private-key'}});
+    await controller.connectRemote({address, auth: {...auth, password: 'one-off-password'}});
+    for (const remember of [true, false]) {
+        await assert.rejects(controller.connectRemote({address, remember, auth: {...auth, password: 'rejected'}}), /Authentication failed/);
+    }
+    assert.deepEqual(writes, [originalCipher]);
+    await controller.connectRemote({address, remember: true, auth: {...auth, password: 'replacement'}});
+    const replacementCipher = stored;
+    assert.notEqual(replacementCipher, originalCipher);
     await controller.connectRemote({address, useSaved: true, remember: false, auth});
-    assert.equal(stored, null);
+    assert.equal(lastLogin.password, 'replacement');
+    assert.deepEqual(writes, [originalCipher, replacementCipher, null]);
 });

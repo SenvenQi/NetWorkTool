@@ -108,7 +108,7 @@ export function ConnectionState({ connected }: { connected: boolean }) {
     </Stack>
   );
 }
-export default function ConnectionHeader({ device, onConnect }: any) {
+export default function ConnectionHeader({ device, onConnect, onLoginOptions }: any) {
   return (
     <Stack
       direction="row"
@@ -155,6 +155,9 @@ export default function ConnectionHeader({ device, onConnect }: any) {
         </Typography>
       </Box>
       <ConnectionState connected={device.state} />
+      {!device.state && onLoginOptions && (
+        <Button size="small" onClick={onLoginOptions}>登录选项</Button>
+      )}
       <Button
         variant={device.state ? "outlined" : "contained"}
         size="small"

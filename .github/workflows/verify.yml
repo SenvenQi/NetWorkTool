@@ -31,7 +31,16 @@ jobs:
           path: test-results/ui/*.png
           retention-days: 14
       - run: npx electron-builder --win nsis --x64 --publish never
-      - run: npm run test:packaged
+      - name: Test the installed app in a custom directory
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem build -File -Filter '*.exe' -ErrorAction Stop | Select-Object -First 1
+          $destination = Join-Path $env:RUNNER_TEMP 'Custom Install\tool'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /currentuser /D=$destination" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+          $executable = Join-Path $destination '网络测试工具.exe'
+          if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Executable missing at $executable" }
+          node tests/packaged-smoke.cjs "$executable"
       - uses: actions/upload-artifact@v4
         with:
           name: network-tool-windows-x64

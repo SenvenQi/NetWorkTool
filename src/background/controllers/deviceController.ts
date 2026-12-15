@@ -4,7 +4,7 @@ import path from 'path';
 import { IDeviceManager } from '../domains/ideviceManager';
 import { IDeviceContext } from '../domains/ideviceContext';
 import SshDeviceClient, { inspectSshHost } from '../deviceManager/sshDeviceClient';
-import { remotePath } from '../commons/sshOptions';
+import { remotePath, validateSshAuth } from '../commons/sshOptions';
 import { validateDevice } from '../commons/validateDevice';
 import BaseSendPackage from "../commands/base/sendPackage";
 import { SerialPort } from 'serialport';
@@ -84,15 +84,18 @@ export class DeviceController {
                     throw new Error("请重新输入密码");
                 auth.password = saved.password;
             }
-            let encrypted: string = null;
-            if (data.remember && auth.password && !auth.privateKey) {
+            const login = validateSshAuth(auth);
+            let credential: string | null | undefined;
+            if (login.password && data.remember === false) {
+                credential = null;
+            } else if (login.password && data.remember === true && !data.useSaved) {
                 if (!this.canRemember()) throw new Error("系统安全存储不可用");
-                encrypted = safeStorage.encryptString(JSON.stringify({
-                    username: auth.username, password: auth.password, hostKey: auth.hostKey
+                credential = safeStorage.encryptString(JSON.stringify({
+                    username: login.username, password: login.password, hostKey: login.hostKey
                 })).toString("base64");
             }
-            await this.mediator.send(new ConnectDeviceRequest({address, auth}));
-            await this.deviceRepo.setCredential(device.id, encrypted);
+            await this.mediator.send(new ConnectDeviceRequest({address, auth: login}));
+            if (credential !== undefined) await this.deviceRepo.setCredential(device.id, credential);
         } finally { this.busy.delete(address); }
     }
 

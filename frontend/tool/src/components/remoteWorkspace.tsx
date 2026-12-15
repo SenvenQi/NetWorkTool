@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 import {
   FolderOutlined,
@@ -13,7 +13,8 @@ import SftpBrowser from "./sftpBrowser";
 import { mono } from "../styles/mainTheme";
 
 export default function RemoteWorkspace({ device }: any) {
-  const [connecting, setConnecting] = useState(false);
+  const [login, setLogin] = useState<"connect" | "options" | null>(null);
+  const closeLogin = useCallback(() => setLogin(null), []);
   const { enqueueSnackbar } = useSnackbar();
   const notify = (message: string, variant: any = "error") =>
     enqueueSnackbar(message, { variant });
@@ -28,12 +29,13 @@ export default function RemoteWorkspace({ device }: any) {
     >
       <ConnectionHeader
         device={device}
+        onLoginOptions={() => setLogin("options")}
         onConnect={() =>
           device.state
             ? window.api
                 .send("device/closeDevice", device.address)
                 .catch((error: any) => notify(remoteError(error)))
-            : setConnecting(true)
+            : setLogin("connect")
         }
       />
       {device.deviceChannelType === 5 ? (
@@ -156,10 +158,11 @@ export default function RemoteWorkspace({ device }: any) {
           )}
         </Box>
       )}
-      {connecting && (
+      {login && (
         <RemoteConnectDialog
           device={device}
-          close={() => setConnecting(false)}
+          useRememberedLogin={login === "connect"}
+          close={closeLogin}
         />
       )}
     </Box>

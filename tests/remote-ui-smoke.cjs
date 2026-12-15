@@ -20,11 +20,17 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
     try {
         const args = [path.join(__dirname, 'ui-fixture.cjs')];
         if (process.platform === 'linux') args.unshift('--no-sandbox', '--ozone-platform=headless', '--disable-gpu');
-        app = await _electron.launch({executablePath: require('electron'), args, env: {...process.env, NETWORKTOOL_TEST_USER_DATA: profile}});
-        const page = await app.firstWindow(); page.setDefaultTimeout(15000);
-        const errors = []; page.on('pageerror', error => errors.push(error.message));
-        const cdp = await page.context().newCDPSession(page);
-        await cdp.send('Emulation.setDeviceMetricsOverride', {width: 800, height: 600, deviceScaleFactor: 1, mobile: false});
+        let page, cdp;
+        const errors = [];
+        async function launch() {
+            app = await _electron.launch({executablePath: require('electron'), args, env: {...process.env, NETWORKTOOL_TEST_USER_DATA: profile}});
+            page = await app.firstWindow();
+            page.setDefaultTimeout(15000);
+            page.on('pageerror', error => errors.push(error.message));
+            cdp = await page.context().newCDPSession(page);
+            await cdp.send('Emulation.setDeviceMetricsOverride', {width: 800, height: 600, deviceScaleFactor: 1, mobile: false});
+        }
+        await launch();
         const button = name => page.getByRole('button', {name, exact: true});
         const row = name => page.getByRole('row').filter({has: page.getByRole('cell', {name, exact: true})});
         async function addDevice(name, channel) {
@@ -38,14 +44,21 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
             await dialog.waitFor({state: 'hidden'});
             await page.getByText(name, {exact: true}).first().waitFor();
         }
-        async function authDialog() {
-            await button('连接').click();
+        async function authDialog(action = '连接') {
+            await button(action).click();
             const dialog = page.getByRole('dialog');
             await dialog.getByText(server.fingerprint, {exact: true}).waitFor();
-            assert.equal(await dialog.getByRole('button', {name: '连接', exact: true}).isEnabled(), false);
+            if (action === '连接') assert.equal(await dialog.getByRole('button', {name: '连接', exact: true}).isEnabled(), false);
             await dialog.getByLabel('已核对服务器指纹', {exact: true}).check();
             assert.equal(await dialog.getByLabel('用户名', {exact: true}).inputValue(), 'tester');
             return dialog;
+        }
+        async function connectWithRememberedPassword() {
+            const authCount = server.authenticated.length;
+            await button('连接').click();
+            await button('断开连接').waitFor();
+            await page.getByRole('dialog').waitFor({state: 'hidden'});
+            assert.deepEqual(server.authenticated.slice(authCount), ['password']);
         }
         async function noOverflow() {
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight), true);
@@ -60,6 +73,10 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
         let dialog = await authDialog();
         const remember = dialog.getByLabel('记住密码', {exact: true});
         const canRemember = await remember.count() > 0;
+        if (process.platform === 'win32') assert.ok(canRemember, 'Windows must exercise real DPAPI password storage');
+        if (process.platform === 'linux' && process.env.NETWORKTOOL_TEST_SECRET_SERVICE === '1') {
+            assert.ok(canRemember, 'Requested Linux Secret Service must support password storage');
+        }
         if (canRemember) await remember.check();
         await dialog.getByLabel('密码', {exact: true}).fill('wrong-password');
         await dialog.getByRole('button', {name: '连接', exact: true}).click();
@@ -76,15 +93,12 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
         await page.getByRole('alert').last().waitFor({state: 'hidden'});
         await page.screenshot({path: path.join(output, 'ssh-800x600.png')});
         await button('断开连接').click(); await button('连接').waitFor();
-        dialog = await authDialog();
-        assert.equal(await dialog.getByLabel('密码', {exact: true}).inputValue(), '');
         if (canRemember) {
-            assert.equal(await dialog.getByLabel('记住密码', {exact: true}).isChecked(), true);
-            await dialog.getByRole('button', {name: '连接', exact: true}).click();
-            await dialog.waitFor({state: 'hidden'});
+            await connectWithRememberedPassword();
             await button('断开连接').click();
-            dialog = await authDialog();
         }
+        dialog = await authDialog('登录选项');
+        assert.equal(await dialog.getByLabel('密码', {exact: true}).inputValue(), '');
         await dialog.getByLabel('认证方式', {exact: true}).selectOption('key');
         await app.evaluate((_electron, filename) => { global.testFileDialogs.open = filename; }, privateKeyFile);
         await dialog.getByRole('button', {name: '选择私钥文件', exact: true}).click();
@@ -96,6 +110,7 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
 
         await addDevice('SFTP 窗口测试', 6);
         dialog = await authDialog();
+        if (canRemember) await dialog.getByLabel('记住密码', {exact: true}).check();
         await dialog.getByLabel('密码', {exact: true}).fill('test-password');
         await dialog.getByRole('button', {name: '连接', exact: true}).click();
         await dialog.waitFor({state: 'hidden'});
@@ -148,6 +163,29 @@ const {createSshServer} = require('./helpers/ssh-server.cjs');
         await page.reload(); await button('断开连接').waitFor();
         await page.getByText('SFTP 窗口测试', {exact: true}).first().click();
         await row('large.bin').waitFor();
+        if (canRemember) {
+            assert.ok(remote.every(device => typeof device.credential === 'string' && device.credential.length > 0));
+            assert.ok(!JSON.stringify(remote).includes('test-password'));
+            await app.close();
+            app = undefined;
+            await launch();
+            await page.getByRole('list', {name: '设备列表'}).getByText('SSH 编辑测试', {exact: true}).click();
+            await connectWithRememberedPassword();
+            await button('断开连接').click();
+            await page.getByRole('list', {name: '设备列表'}).getByText('SFTP 窗口测试', {exact: true}).click();
+            await connectWithRememberedPassword();
+            await row('large.bin').waitFor();
+            await button('断开连接').click();
+            dialog = await authDialog('登录选项');
+            await dialog.getByLabel('记住密码', {exact: true}).uncheck();
+            await dialog.getByRole('button', {name: '连接', exact: true}).click();
+            await dialog.waitFor({state: 'hidden'});
+            await button('断开连接').click();
+            dialog = await authDialog();
+            assert.equal(await dialog.getByRole('button', {name: '连接', exact: true}).isEnabled(), false);
+            await dialog.getByRole('button', {name: '取消', exact: true}).click();
+            console.log('Remote UI: remembered SSH and SFTP passwords survived process restart, key login and one-click reconnect; explicit opt-out cleared SFTP password.');
+        }
         assert.deepEqual(errors, []);
         console.log('Remote UI: SFTP browse/mkdir/upload/rename/download/delete/cancel, credential exclusion, reload and both window sizes passed.');
     } catch (error) {

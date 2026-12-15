@@ -19,7 +19,7 @@ export const remoteError = (error: any) =>
     "",
   );
 
-export default function RemoteConnectDialog({ device, close }: any) {
+export default function RemoteConnectDialog({ device, useRememberedLogin, close }: any) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [privateKey, setPrivateKey] = useState("");
@@ -43,25 +43,40 @@ export default function RemoteConnectDialog({ device, close }: any) {
     setConfirmed(false);
     window.api
       .send("device/inspectSshHost", device.address)
-      .then((result: any) => {
-        if (active) {
-          setRemember(Boolean(result.savedUsername));
-          setSavedUsername(result.savedUsername || "");
-          setCanRemember(Boolean(result.canRemember));
-          setFingerprint(result.fingerprint);
-          setUsername((value) => value || result.username);
+      .then(async (result: any) => {
+        if (!active) return;
+        setRemember(Boolean(result.savedUsername));
+        setSavedUsername(result.savedUsername || "");
+        setCanRemember(Boolean(result.canRemember));
+        setFingerprint(result.fingerprint);
+        setUsername(result.username);
+        if (useRememberedLogin && result.savedUsername) {
+          setConnecting(true);
+          await window.api.send("device/connectRemote", {
+            address: device.address,
+            auth: { username: result.savedUsername, hostKey: result.fingerprint },
+            useSaved: true,
+            remember: true,
+          });
+          if (active) close();
         }
       })
       .catch((error: any) => {
-        if (active) setError(remoteError(error));
+        if (active) {
+          setSavedUsername("");
+          setError(remoteError(error));
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setConnecting(false);
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [device.address, attempt]);
+  }, [device.address, useRememberedLogin, close, attempt]);
   const connect = async () => {
     setConnecting(true);
     setError("");
@@ -104,7 +119,7 @@ export default function RemoteConnectDialog({ device, close }: any) {
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
           {loading ? (
-            <Typography>正在获取服务器指纹…</Typography>
+            <Typography role="status">{connecting ? "正在使用已保存的密码连接…" : "正在获取服务器指纹…"}</Typography>
           ) : fingerprint ? (
             <>
               <Typography variant="body2">
@@ -134,82 +149,82 @@ export default function RemoteConnectDialog({ device, close }: any) {
                 }
                 label="已核对服务器指纹"
               />
+            <TextField
+              label="用户名"
+              value={username}
+              disabled={connecting}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="off"
+            />
+            <TextField
+              label="认证方式"
+              select
+              SelectProps={{ native: true }}
+              value={method}
+              disabled={connecting}
+              onChange={(event) => setMethod(event.target.value)}
+            >
+              <option value="password">密码</option>
+              <option value="key">私钥</option>
+            </TextField>
+            {method === "password" ? (
+              <>
+                <TextField
+                  helperText={useSaved ? "已保存密码，输入可替换" : undefined}
+                  label="密码"
+                  type="password"
+                  value={password}
+                  disabled={connecting}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                />
+                <FormControlLabel control={<Checkbox checked={remember} disabled={!canRemember || connecting}
+                  onChange={event => setRemember(event.target.checked)} />}
+                  label={canRemember ? "记住密码" : "系统安全存储不可用，无法记住密码"} />
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={connecting}
+                  onClick={async () => {
+                    try {
+                      const key = await window.api.send("device/chooseSshKey");
+                      if (key) setPrivateKey(key.content);
+                    } catch (error) {
+                      setError(remoteError(error));
+                    }
+                  }}
+                >
+                  选择私钥文件
+                </Button>
+                <TextField
+                  label="私钥内容"
+                  multiline
+                  minRows={3}
+                  maxRows={5}
+                  value={privateKey}
+                  disabled={connecting}
+                  onChange={(event) => setPrivateKey(event.target.value)}
+                />
+                <TextField
+                  label="私钥口令（可选）"
+                  type="password"
+                  value={passphrase}
+                  disabled={connecting}
+                  onChange={(event) => setPassphrase(event.target.value)}
+                  autoComplete="new-password"
+                />
+              </>
+            )}
+            <Typography variant="caption" color="text.secondary">
+              私钥和私钥口令仅用于本次连接。
+            </Typography>
             </>
           ) : (
             <Button onClick={() => setAttempt((value) => value + 1)}>
               重试获取指纹
             </Button>
           )}
-          <TextField
-            label="用户名"
-            value={username}
-            disabled={connecting}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="off"
-          />
-          <TextField
-            label="认证方式"
-            select
-            SelectProps={{ native: true }}
-            value={method}
-            disabled={connecting}
-            onChange={(event) => setMethod(event.target.value)}
-          >
-            <option value="password">密码</option>
-            <option value="key">私钥</option>
-          </TextField>
-          {method === "password" ? (
-            <>
-              <TextField
-                helperText={useSaved ? "已保存密码，输入可替换" : undefined}
-                label="密码"
-                type="password"
-                value={password}
-                disabled={connecting}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="new-password"
-              />
-              <FormControlLabel control={<Checkbox checked={remember} disabled={!canRemember || connecting}
-                onChange={event => setRemember(event.target.checked)} />}
-                label={canRemember ? "记住密码" : "系统安全存储不可用，无法记住密码"} />
-            </>
-          ) : (
-            <>
-              <Button
-                disabled={connecting}
-                onClick={async () => {
-                  try {
-                    const key = await window.api.send("device/chooseSshKey");
-                    if (key) setPrivateKey(key.content);
-                  } catch (error) {
-                    setError(remoteError(error));
-                  }
-                }}
-              >
-                选择私钥文件
-              </Button>
-              <TextField
-                label="私钥内容"
-                multiline
-                minRows={3}
-                maxRows={5}
-                value={privateKey}
-                disabled={connecting}
-                onChange={(event) => setPrivateKey(event.target.value)}
-              />
-              <TextField
-                label="私钥口令（可选）"
-                type="password"
-                value={passphrase}
-                disabled={connecting}
-                onChange={(event) => setPassphrase(event.target.value)}
-                autoComplete="new-password"
-              />
-            </>
-          )}
-          <Typography variant="caption" color="text.secondary">
-            私钥和私钥口令仅用于本次连接。
-          </Typography>
         </Stack>
       </DialogContent>
       <DialogActions>

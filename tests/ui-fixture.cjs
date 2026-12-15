@@ -1,4 +1,9 @@
 const { app } = require('electron');
+// Playwright forces basic_text on Linux. Opt in when running against an isolated Secret Service.
+if (process.platform === 'linux' && process.env.NETWORKTOOL_TEST_SECRET_SERVICE === '1') {
+    app.commandLine.removeSwitch('password-store');
+    app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
+}
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
